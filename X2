@@ -1,1 +1,315 @@
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local LocalPlayer = Players.LocalPlayer
 
+local gui = Instance.new("ScreenGui")
+gui.Name = "NyxBypassPanel"
+gui.ResetOnSpawn = false
+gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+gui.Parent = LocalPlayer:WaitForChild("PlayerGui")
+
+local main = Instance.new("Frame")
+main.Size = UDim2.fromOffset(280, 420)
+main.Position = UDim2.new(0, 20, 0.5, -210)
+main.BackgroundColor3 = Color3.fromRGB(18, 18, 22)
+main.BorderSizePixel = 0
+main.Active = true
+main.Draggable = true
+main.Parent = gui
+Instance.new("UICorner", main).CornerRadius = UDim.new(0, 10)
+local stroke = Instance.new("UIStroke", main)
+stroke.Color = Color3.fromRGB(70, 70, 90)
+stroke.Thickness = 1
+
+local title = Instance.new("TextLabel", main)
+title.Size = UDim2.new(1, 0, 0, 36)
+title.BackgroundColor3 = Color3.fromRGB(26, 26, 34)
+title.Text = "  nyx // agar bypass"
+title.TextColor3 = Color3.fromRGB(220, 220, 235)
+title.Font = Enum.Font.Code
+title.TextSize = 14
+title.TextXAlignment = Enum.TextXAlignment.Left
+Instance.new("UICorner", title).CornerRadius = UDim.new(0, 10)
+
+local closeBtn = Instance.new("TextButton", title)
+closeBtn.Size = UDim2.fromOffset(28, 28)
+closeBtn.Position = UDim2.new(1, -34, 0, 4)
+closeBtn.BackgroundColor3 = Color3.fromRGB(40, 40, 50)
+closeBtn.Text = "x"
+closeBtn.TextColor3 = Color3.fromRGB(220, 220, 235)
+closeBtn.Font = Enum.Font.Code
+closeBtn.TextSize = 14
+Instance.new("UICorner", closeBtn).CornerRadius = UDim.new(0, 6)
+closeBtn.MouseButton1Click:Connect(function() gui:Destroy() end)
+
+local scroll = Instance.new("ScrollingFrame", main)
+scroll.Size = UDim2.new(1, -16, 1, -48)
+scroll.Position = UDim2.new(0, 8, 0, 40)
+scroll.BackgroundTransparency = 1
+scroll.BorderSizePixel = 0
+scroll.ScrollBarThickness = 5
+scroll.CanvasSize = UDim2.new()
+scroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
+local layout = Instance.new("UIListLayout", scroll)
+layout.Padding = UDim.new(0, 5)
+layout.SortOrder = Enum.SortOrder.LayoutOrder
+
+local ACCENT = Color3.fromRGB(80, 140, 220)
+
+local function make_row(name, default_on)
+    local row = Instance.new("Frame")
+    row.Size = UDim2.new(1, -6, 0, 36)
+    row.BackgroundColor3 = Color3.fromRGB(28, 28, 36)
+    row.BorderSizePixel = 0
+    row.Parent = scroll
+    Instance.new("UICorner", row).CornerRadius = UDim.new(0, 6)
+
+    local label = Instance.new("TextLabel", row)
+    label.Size = UDim2.new(1, -50, 1, 0)
+    label.Position = UDim2.new(0, 8, 0, 0)
+    label.BackgroundTransparency = 1
+    label.Text = name
+    label.TextColor3 = Color3.fromRGB(220, 220, 235)
+    label.Font = Enum.Font.Code
+    label.TextSize = 12
+    label.TextXAlignment = Enum.TextXAlignment.Left
+
+    local tick = Instance.new("TextButton", row)
+    tick.Size = UDim2.fromOffset(24, 24)
+    tick.Position = UDim2.new(1, -30, 0.5, -12)
+    tick.BackgroundColor3 = default_on and ACCENT or Color3.fromRGB(0, 0, 0)
+    tick.BorderSizePixel = 0
+    tick.Text = ""
+    Instance.new("UICorner", tick).CornerRadius = UDim.new(0, 5)
+    local tickStroke = Instance.new("UIStroke", tick)
+    tickStroke.Color = Color3.fromRGB(70, 70, 90)
+    tickStroke.Thickness = 1
+
+    return row, label, tick
+end
+
+local function set_tick(tick, on)
+    tick.BackgroundColor3 = on and ACCENT or Color3.fromRGB(0, 0, 0)
+end
+
+local function get_range_enabled()
+    local bkit = LocalPlayer.PlayerGui:FindFirstChild("BkitGroup")
+    local rb = bkit and bkit:FindFirstChild("RangeBypassEnabled")
+    return rb and rb.Value or false
+end
+
+local function has_tool(tool_name)
+    return LocalPlayer.Backpack:FindFirstChild(tool_name)
+        or (LocalPlayer.Character and LocalPlayer.Character:FindFirstChild(tool_name))
+end
+
+local function get_tool_event(tool)
+    local s = tool:FindFirstChild("Script")
+    return s and s:FindFirstChild("Event")
+end
+
+local function refresh_tool(tool_name, keep_ui_name)
+    local tool = has_tool(tool_name)
+    if not tool then return false end
+    local keep_ui = keep_ui_name and LocalPlayer.PlayerGui:FindFirstChild(keep_ui_name)
+    local prev = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Tool")
+
+    if tool.Parent == LocalPlayer.Character then
+        tool.Parent = LocalPlayer.Backpack
+        task.wait()
+    end
+
+    local hum = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
+    if hum then
+        hum:EquipTool(tool)
+        RunService.RenderStepped:Wait()
+        if keep_ui then keep_ui.Enabled = true end
+        hum:UnequipTools()
+        if keep_ui then
+            task.wait(0.05)
+            keep_ui.Enabled = true
+        end
+        if prev and prev.Parent == LocalPlayer.Backpack then
+            if LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid") then
+                LocalPlayer.Character.Humanoid:EquipTool(prev)
+            end
+        end
+        return true
+    end
+    return false
+end
+
+local function make_bypass(name, tool_name, keep_ui_name, fire_args_fn, require_brick)
+    local row, label, tick = make_row(name, false)
+    local is_enabled = false
+    local mouse_conn = nil
+    local backpack_conn = nil
+    local char_conn = nil
+    local last_click = 0
+    local click_count = 0
+    local THRESHOLD = 5
+    local mouse = LocalPlayer:GetMouse()
+
+    local function disable()
+        if mouse_conn then mouse_conn:Disconnect() mouse_conn = nil end
+        if backpack_conn then backpack_conn:Disconnect() backpack_conn = nil end
+        if char_conn then char_conn:Disconnect() char_conn = nil end
+        if keep_ui_name then
+            local ui = LocalPlayer.PlayerGui:FindFirstChild(keep_ui_name)
+            if ui then ui.Enabled = false end
+        end
+    end
+
+    local function enable()
+        local tool = has_tool(tool_name)
+        if not tool then
+            label.Text = "Tool not found"
+            task.delay(1.5, function() label.Text = name end)
+            return false
+        end
+        local ev = get_tool_event(tool)
+        if not ev then
+            label.Text = "Event not found"
+            task.delay(1.5, function() label.Text = name end)
+            return false
+        end
+
+        refresh_tool(tool_name, keep_ui_name)
+
+        mouse_conn = mouse.Button1Down:Connect(function()
+            if not is_enabled then return end
+            local target = mouse.Target
+            if not target then return end
+            if require_brick and target.Name ~= "Brick" then return end
+
+            local now = tick()
+            if now - last_click < 0.5 then
+                click_count = click_count + 1
+            else
+                click_count = 1
+            end
+            last_click = now
+            if click_count >= THRESHOLD then
+                refresh_tool(tool_name, keep_ui_name)
+                click_count = 0
+            end
+
+            local cur_tool = has_tool(tool_name)
+            if cur_tool then
+                local cur_ev = get_tool_event(cur_tool)
+                if cur_ev then
+                    local args = fire_args_fn(target, mouse)
+                    cur_ev:FireServer(table.unpack(args))
+                else
+                    refresh_tool(tool_name, keep_ui_name)
+                end
+            end
+        end)
+
+        backpack_conn = LocalPlayer.Backpack.ChildRemoved:Connect(function(child)
+            if child.Name == tool_name then
+                task.wait(0.2)
+                if not has_tool(tool_name) then
+                    is_enabled = false
+                    set_tick(tick, false)
+                    disable()
+                end
+            end
+        end)
+
+        if LocalPlayer.Character then
+            char_conn = LocalPlayer.Character.ChildRemoved:Connect(function(child)
+                if child.Name == tool_name then
+                    task.wait(0.2)
+                    if not has_tool(tool_name) then
+                        is_enabled = false
+                        set_tick(tick, false)
+                        disable()
+                    end
+                end
+            end)
+        end
+        return true
+    end
+
+    tick.MouseButton1Click:Connect(function()
+        if not has_tool(tool_name) then
+            label.Text = "Tool not found"
+            task.delay(1.2, function() if label.Text == "Tool not found" then label.Text = name end end)
+            return
+        end
+        is_enabled = not is_enabled
+        set_tick(tick, is_enabled)
+        if is_enabled then
+            if not enable() then
+                is_enabled = false
+                set_tick(tick, false)
+            end
+        else
+            disable()
+        end
+    end)
+
+    return row
+end
+
+make_bypass("Paint", "Paint", "Paint", function(target, mouse)
+    local ui = LocalPlayer.PlayerGui:FindFirstChild("Paint")
+    if not ui then return {} end
+    return {
+        target,
+        mouse.TargetSurface,
+        mouse.Hit.Position,
+        ui.Button.Text,
+        ui.Color.Value.BackgroundColor3,
+        ui.Mater.Value.Text,
+        ui.MaterUI.Spray.Input.Text
+    }
+end, false)
+
+make_bypass("Delete", "Delete", nil, function(target, mouse)
+    return { target, mouse.Hit.Position }
+end, true)
+
+make_bypass("Shape", "Shape", "Shape", function(target, mouse)
+    local ui = LocalPlayer.PlayerGui:FindFirstChild("Shape")
+    if not ui then return {} end
+    return {
+        target,
+        mouse.TargetSurface,
+        mouse.Hit.Position,
+        ui.Button.Text
+    }
+end, true)
+
+make_bypass("Shovel", "Shovel", "Shovel", function(target, mouse)
+    local ui = LocalPlayer.PlayerGui:FindFirstChild("Shovel")
+    if not ui then return {} end
+    return {
+        target,
+        mouse.TargetSurface,
+        mouse.Hit.Position,
+        ui.Button.Text
+    }
+end, false)
+
+make_bypass("Sign", "Sign", nil, function(target, mouse)
+    return {
+        target,
+        mouse.TargetSurface,
+        mouse.Hit.Position
+    }
+end, false)
+
+make_bypass("Build", "Build", "Build", function(target, mouse)
+    local ui = LocalPlayer.PlayerGui:FindFirstChild("Build")
+    if not ui then return {} end
+    return {
+        target,
+        mouse.TargetSurface,
+        mouse.Hit.Position,
+        ui.Button.Text
+    }
+end, false)
+
+print("[nyx] agar bypass panel loaded") 
