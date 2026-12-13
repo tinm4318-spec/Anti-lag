@@ -1542,191 +1542,215 @@ lib.makebutton("Display Whole Build (might lag, only you see)",bsaltab,function(
 	end
 end)
 
--- ============ AUTOBUILD TOOL ============
-local abPreviewParts = {}
-local abPreviewOrigin = Vector3.new()
-local abPreviewActive = false
-local abGroundOffset = 0
-local abGui = nil
-local abBuilding = false
+-- ============ SMART AUTOBUILD (Zelium-style seed + positioning) ============
 
-local function abClearPreview()
-    for _, p in ipairs(abPreviewParts) do
-        pcall(function() p:Destroy() end)
+local function smartGetGroundY(position)
+    local params = RaycastParams.new()
+    params.FilterType = Enum.RaycastFilterType.Exclude
+    local excluded = { localplr.Character }
+    for _, plr in ipairs(game:GetService("Players"):GetPlayers()) do
+        if plr.Character and plr.Character ~= localplr.Character then
+            excluded[#excluded + 1] = plr.Character
+        end
     end
-    abPreviewParts = {}
-    abPreviewActive = false
+    params.FilterDescendantsInstances = excluded
+    params.RespectCanCollide = true
+    local ok, result = pcall(function()
+        return workspace:Raycast(position, Vector3.new(0, -10000, 0), params)
+    end)
+    if ok and result then return result.Position.Y end
+    return nil
 end
 
-local function abMakePart(pos, size, color)
-    local p = Instance.new("Part")
-    p.Anchored = true
-    p.CanCollide = false
-    p.CanQuery = false
-    p.CanTouch = false
-    p.CastShadow = false
-    p.Material = Enum.Material.ForceField
-    p.Color = color or Color3.fromRGB(0, 170, 255)
-    p.Transparency = 0.35
-    p.Size = size or Vector3.new(mult, mult, mult)
-    p.CFrame = CFrame.new(pos)
-    p.Parent = workspace
-    return p
-end
+local function smartComputeOffset(blocks, originPos)
+    local groundY = smartGetGroundY(originPos)
+    if not groundY then return Vector3.new(0, 0, 0) end
 
-local function abRebuildPreview()
-    for _, p in ipairs(abPreviewParts) do pcall(function() p:Destroy() end) end
-    abPreviewParts = {}
-    if not selectedbuild then return end
-    for _, v in ipairs(selectedbuild[2]) do
-        local rel = v.p or v.pos
-        if not rel then continue end
-        local worldPos = abPreviewOrigin + Vector3.new(rel[1], rel[2], rel[3])
-        local size = (v.s or v.size) and Vector3.new(table.unpack(v.s or v.size)) or Vector3.new(mult, mult, mult)
-        local color = (v.c or v.color) and Color3.fromRGB(table.unpack(v.c or v.color)) or nil
-        table.insert(abPreviewParts, abMakePart(worldPos, size, color))
+    local bottom = math.huge
+    for _, v in ipairs(blocks) do
+        local pos = v.p or v.pos
+        local size = v.s or v.size or {4, 4, 4}
+        if pos then
+            local b = pos[2] - size[2] / 2
+            if b < bottom then bottom = b end
+        end
     end
+    if bottom == math.huge then return Vector3.new(0, 0, 0) end
+
+    local lift = math.ceil((groundY - bottom - 0.0001) / 4) * 4
+    return Vector3.new(0, lift, 0)
 end
 
-local function abShowGui()
-    if abGui then abGui.Enabled = true return end
-    local pg = localplr:FindFirstChild("PlayerGui")
-    if not pg then return end
-    abGui = Instance.new("ScreenGui")
-    abGui.Name = "AutoBuildToolGui"
-    abGui.ResetOnSpawn = false
-    abGui.DisplayOrder = 999999
-    abGui.IgnoreGuiInset = true
-    abGui.Parent = pg
+local function smartStandPosition(blockCenter, hrp)
+    local maxReach = 10.75
+    local dist = (hrp.Position - blockCenter).Magnitude
+    if dist <= maxReach then return hrp.Position, false end
+    local dir = (hrp.Position - blockCenter).Unit
+    local target = blockCenter + dir * (maxReach - 2)
+    target = Vector3.new(target.X, blockCenter.Y + 6, target.Z)
+    return target, true
+end
 
-    local function mkBtn(text, pos, size, color)
-        local b = Instance.new("TextButton")
-        b.Size = size
-        b.Position = pos
-        b.BackgroundColor3 = color
-        b.BorderSizePixel = 0
-        b.Font = Enum.Font.Code
-        b.Text = text
-        b.TextColor3 = Color3.fromRGB(232, 232, 232)
-        b.TextSize = 14
-        b.Parent = abGui
-        Instance.new("UICorner", b).CornerRadius = UDim.new(0, 6)
-        return b
+local function smartIs4x4x4(size)
+    return math.abs(size.X - 4) < 0.02
+        and math.abs(size.Y - 4) < 0.02
+        and math.abs(size.Z - 4) < 0.02
+end
+
+local function smartOnGrid(centerPos)
+    local function mod4(n) return ((n % 4) + 4) % 4 end
+    return math.abs(mod4(centerPos.X) - 2) < 0.01
+        and math.abs(mod4(centerPos.Y) - 2) < 0.01
+        and math.abs(mod4(centerPos.Z) - 2) < 0.01
+end
+
+local function smartCornerPosition(centerPos, size)
+    return Vector3.new(
+        centerPos.X - size.X / 2 + 0.5,
+        centerPos.Y - size.Y / 2 + 0.5,
+        centerPos.Z - size.Z / 2 + 0.5
+    )
+end
+
+-- Zelium's placementSeed logic: decide normal (4x4) or detailed (1x1)
+local function smartChooseSeed(centerPos, size, needsResize)
+    if not needsResize then
+        return centerPos, "normal", false
     end
 
-    local up = mkBtn("↑", UDim2.new(0.5, -110, 0, 60), UDim2.new(0, 70, 0, 50), Color3.fromRGB(0, 124, 255))
-    local down = mkBtn("↓", UDim2.new(0.5, 40, 0, 60), UDim2.new(0, 70, 0, 50), Color3.fromRGB(0, 124, 255))
-    local build = mkBtn("BUILD", UDim2.new(0.5, -150, 0, 120), UDim2.new(0, 300, 0, 55), Color3.fromRGB(0, 190, 100))
-    local clear = mkBtn("CLEAR", UDim2.new(0.5, -150, 0, 180), UDim2.new(0, 300, 0, 40), Color3.fromRGB(200, 60, 60))
+    local unit = math.abs(size.X - 1) < 0.02
+        and math.abs(size.Y - 1) < 0.02
+        and math.abs(size.Z - 1) < 0.02
 
-    up.MouseButton1Click:Connect(function()
-        abPreviewOrigin = abPreviewOrigin + Vector3.new(0, mult, 0)
-        abRebuildPreview()
-    end)
-    down.MouseButton1Click:Connect(function()
-        abPreviewOrigin = abPreviewOrigin - Vector3.new(0, mult, 0)
-        abRebuildPreview()
-    end)
-    clear.MouseButton1Click:Connect(function()
-        abClearPreview()
-        if abGui then abGui.Enabled = false end
-    end)
-    build.MouseButton1Click:Connect(function()
-        if abBuilding or not selectedbuild or not abPreviewActive then return end
-        abBuilding = true
-        build.Text = "BUILDING..."
-        build.BackgroundColor3 = Color3.fromRGB(120, 120, 120)
-        task.spawn(function()
-            for _, v in ipairs(selectedbuild[2]) do
-                if stopped then break end
-                local rel = v.p or v.pos
-                if not rel then continue end
-                local worldPos = abPreviewOrigin + Vector3.new(rel[1], rel[2], rel[3])
-                local mat = v.m or v.mat
-                local color = (v.c or v.color) and Color3.fromRGB(table.unpack(v.c or v.color)) or nil
-                local size = (v.s or v.size) and Vector3.new(table.unpack(v.s or v.size)) or nil
-                local origmat = v.o or v.origmat
-                local sprays = v.sp or v.sprayed
-                local anch = v.a or v.anchored
-                local coll = v.cc or v.collide
-                buildblock(worldPos, mat, color, nil, size, nil, origmat, sprays, anch, coll)
-            end
-            abBuilding = false
-            build.Text = "BUILD"
-            build.BackgroundColor3 = Color3.fromRGB(0, 190, 100)
-        end)
-    end)
+    if unit then
+        return smartCornerPosition(centerPos, size), "detailed", true
+    end
+
+    -- compare: which approach costs fewer resize steps?
+    local normalSeed = centerPos
+    local normalCost, detailedCost = 0, 0
+    local normalCompatible = true
+
+    for _, axis in ipairs({"X", "Y", "Z"}) do
+        local low = centerPos[axis] - size[axis] / 2
+        local high = low + size[axis]
+        local nLow, nHigh = normalSeed[axis] - 2 - low, normalSeed[axis] + 2 - high
+        normalCost = normalCost + math.abs(nLow) + math.abs(nHigh)
+        detailedCost = detailedCost + math.abs(size[axis] - 1)
+        if math.abs(nLow - math.round(nLow)) > 0.02 or math.abs(nHigh - math.round(nHigh)) > 0.02 then
+            normalCompatible = false
+        end
+    end
+
+    if not normalCompatible or detailedCost + 0.02 < normalCost then
+        return smartCornerPosition(centerPos, size), "detailed", true
+    end
+
+    return centerPos, "normal", false
 end
 
-lib.makebutton("Create AutoBuild Tool", bsaltab, function()
+local smartBuilding = false
+local smartStop = false
+
+lib.makebutton("Smart Autobuild (Zelium positioning)", bsaltab, function()
     if not selectedbuild then
         game:GetService("StarterGui"):SetCore("SendNotification", {
-            Title = "AutoBuild Tool",
-            Text = "Select a saved build from the dropdown first",
+            Title = "Smart Autobuild",
+            Text = "Select a saved build first",
             Duration = 4,
         })
         return
     end
-
-    local bp = localplr:FindFirstChild("Backpack")
-    if not bp then return end
-
-    local old = bp:FindFirstChild("AutoBuild Tool")
-    if old then old:Destroy() end
-    if localplr.Character then
-        local old2 = localplr.Character:FindFirstChild("AutoBuild Tool")
-        if old2 then old2:Destroy() end
+    if smartBuilding then
+        game:GetService("StarterGui"):SetCore("SendNotification", {
+            Title = "Smart Autobuild",
+            Text = "Already building",
+            Duration = 3,
+        })
+        return
     end
 
-    local tool = Instance.new("Tool")
-    tool.Name = "AutoBuild Tool"
-    tool.RequiresHandle = false
-    tool.CanBeDropped = false
-    tool.ToolTip = "Follow the cursor to place build"
+    local blocks = selectedbuild[2]
+    if not blocks or #blocks == 0 then return end
 
-    tool.Equipped:Connect(function()
-        abShowGui()
-        if abGui then abGui.Enabled = true end
-        local hrp = localplr.Character and localplr.Character:FindFirstChild("HumanoidRootPart")
-        if hrp then
-            abPreviewOrigin = round(hrp.Position)
-            abPreviewActive = true
-            abRebuildPreview()
-        end
-    end)
+    local hrp = localplr.Character and localplr.Character:FindFirstChild("HumanoidRootPart")
+    if not hrp then return end
 
-    tool.Unequipped:Connect(function()
-        if abGui then abGui.Enabled = false end
-        abClearPreview()
-    end)
+    local offset = smartComputeOffset(blocks, hrp.Position)
+    local origin = round(hrp.Position + offset)
 
-    tool.Parent = bp
+    smartBuilding = true
+    smartStop = false
+    stopped = false
 
     game:GetService("StarterGui"):SetCore("SendNotification", {
-        Title = "AutoBuild Tool",
-        Text = "Equip the tool in your backpack, then point at where you want to place",
-        Duration = 5,
+        Title = "Smart Autobuild",
+        Text = "Building " .. #blocks .. " blocks · auto-ground + smart seed",
+        Duration = 4,
     })
+
+    task.spawn(function()
+        local built, failed, resized = 0, 0, 0
+
+        for i, v in ipairs(blocks) do
+            if smartStop or stopped then break end
+
+            local relPos = v.p or v.pos
+            if not relPos then continue end
+
+            local centerPos = origin + Vector3.new(relPos[1], relPos[2], relPos[3])
+            local size = (v.s or v.size) and Vector3.new(table.unpack(v.s or v.size)) or Vector3.new(mult, mult, mult)
+            local color = (v.c or v.color) and Color3.fromRGB(table.unpack(v.c or v.color)) or nil
+            local mat = v.m or v.mat or "smooth"
+            local anch = v.a or v.anchored
+            local coll = v.cc or v.collide
+
+            local needsResize = not (smartIs4x4x4(size) and smartOnGrid(centerPos))
+            local seedPos, mode, detailed = smartChooseSeed(centerPos, size, needsResize)
+
+            if needsResize then resized = resized + 1 end
+
+            -- move to reach seed if needed
+            local standPos, needMove = smartStandPosition(seedPos, hrp)
+            if needMove then
+                hrp.CFrame = CFrame.new(standPos)
+                task.wait(0.05)
+            end
+
+            local ok = pcall(function()
+                buildblock(seedPos, mat, color, mode, size, nil, nil, nil, anch, coll)
+            end)
+
+            if ok then built = built + 1 else failed = failed + 1 end
+
+            if i % 10 == 0 then
+                game:GetService("StarterGui"):SetCore("SendNotification", {
+                    Title = "Smart Autobuild",
+                    Text = built .. "/" .. #blocks .. " · " .. resized .. " resized",
+                    Duration = 1,
+                })
+            end
+        end
+
+        smartBuilding = false
+        game:GetService("StarterGui"):SetCore("SendNotification", {
+            Title = "Smart Autobuild Done",
+            Text = "Built " .. built .. " · Failed " .. failed .. " · Resized " .. resized,
+            Duration = 6,
+        })
+    end)
 end)
 
-RunService.RenderStepped:Connect(function()
-    if not abPreviewActive or not abGui or not abGui.Enabled then return end
-    if not selectedbuild then return end
-    local char = localplr.Character
-    if not char or not char:FindFirstChild("AutoBuild Tool") then return end
-    local hrp = char:FindFirstChild("HumanoidRootPart")
-    if not hrp then return end
-    local mouse = localplr:GetMouse()
-    local target = mouse.Hit
-    if target then
-        local newOrigin = round(target.Position + Vector3.new(0, abGroundOffset, 0))
-        if (newOrigin - abPreviewOrigin).Magnitude > mult then
-            abPreviewOrigin = newOrigin
-            abRebuildPreview()
-        end
-    end
+lib.makebutton("Stop Smart Autobuild", bsaltab, function()
+    smartStop = true
+    stopped = true
+    game:GetService("StarterGui"):SetCore("SendNotification", {
+        Title = "Smart Autobuild",
+        Text = "Stopping...",
+        Duration = 2,
+    })
 end)
--- ============ END AUTOBUILD TOOL ============
+-- ============ END SMART AUTOBUILD ============
 
 lib.makelabel("settings to make building faster",bsaltab)
 lib.makelabel("The more brick history the more smooth the building will go, but if its too high it might lag",bsaltab)
