@@ -1,16 +1,18 @@
 local Players = game:GetService("Players")
-local UserInputService = game:GetService("UserInputService")
-local RunService = game:GetService("RunService")
 local HttpService = game:GetService("HttpService")
 local Workspace = game:GetService("Workspace")
-
 local LocalPlayer = Players.LocalPlayer
-local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
 
-local SAVE_FOLDER = "TCOAutoBuild"
+local SAVE_FOLDER = "TheChosenOneBuilds"
 if not isfolder(SAVE_FOLDER) then makefolder(SAVE_FOLDER) end
 
 local mult = 4
+
+local lib = loadstring(game:HttpGet("https://rawscripts.net/raw/Universal-Script-Lib-18698"))()
+local libgui = lib.makelib("TCO AutoBuild")
+
+local bsaltab = lib.maketab("build save/load")
+
 local function roundnum(num, m)
     return math.round((num - 2) / m) * m + 2
 end
@@ -19,157 +21,90 @@ local function round(pos, m)
     return Vector3.new(roundnum(pos.X, m), roundnum(pos.Y, m), roundnum(pos.Z, m))
 end
 
-local displayParts = {}
-local displayOffset = Vector3.new(0, 0, 0)
-local displayBase = nil
-local displayLoaded = false
-local currentBuildData = nil
+local function listfilesfixed(directory)
+    local ok, result = pcall(function() return listfiles(directory) end)
+    if ok then return result end
+    return {}
+end
 
-local old = PlayerGui:FindFirstChild("AutoBuildUI")
-if old then old:Destroy() end
-
-local gui = Instance.new("ScreenGui")
-gui.Name = "AutoBuildUI"
-gui.ResetOnSpawn = false
-gui.DisplayOrder = 999999
-gui.IgnoreGuiInset = true
-gui.Parent = PlayerGui
-
-local main = Instance.new("Frame")
-main.Size = UDim2.new(0, 300, 0, 420)
-main.Position = UDim2.new(0.5, -150, 0.5, -210)
-main.BackgroundColor3 = Color3.fromRGB(18, 18, 18)
-main.BorderSizePixel = 0
-main.Active = true
-main.Parent = gui
-Instance.new("UICorner", main).CornerRadius = UDim.new(0, 6)
-local stroke = Instance.new("UIStroke", main)
-stroke.Color = Color3.fromRGB(0, 124, 255)
-stroke.Thickness = 1
-
-local bar = Instance.new("Frame")
-bar.Size = UDim2.new(1, 0, 0, 30)
-bar.BackgroundColor3 = Color3.fromRGB(26, 26, 26)
-bar.BorderSizePixel = 0
-bar.Parent = main
-Instance.new("UICorner", bar).CornerRadius = UDim.new(0, 6)
-
-local title = Instance.new("TextLabel")
-title.Size = UDim2.new(1, -50, 1, 0)
-title.Position = UDim2.new(0, 10, 0, 0)
-title.BackgroundTransparency = 1
-title.Font = Enum.Font.Code
-title.Text = "AUTO BUILD"
-title.TextColor3 = Color3.fromRGB(232, 232, 232)
-title.TextSize = 13
-title.TextXAlignment = Enum.TextXAlignment.Left
-title.Parent = bar
-
-local closeBtn = Instance.new("TextButton")
-closeBtn.Size = UDim2.new(0, 40, 0, 24)
-closeBtn.Position = UDim2.new(1, -46, 0, 3)
-closeBtn.BackgroundColor3 = Color3.fromRGB(40, 40, 40)
-closeBtn.Font = Enum.Font.Code
-closeBtn.Text = "X"
-closeBtn.TextColor3 = Color3.fromRGB(232, 232, 232)
-closeBtn.TextSize = 12
-closeBtn.BorderSizePixel = 0
-closeBtn.Parent = bar
-Instance.new("UICorner", closeBtn).CornerRadius = UDim.new(0, 4)
-closeBtn.MouseButton1Click:Connect(function() gui.Enabled = false end)
-
-local drag, ds, sp
-bar.InputBegan:Connect(function(i)
-    if i.UserInputType == Enum.UserInputType.MouseButton1
-    or i.UserInputType == Enum.UserInputType.Touch then
-        drag, ds, sp = true, i.Position, main.Position
+local function getfn()
+    local fn = listfilesfixed(SAVE_FOLDER .. "/")
+    if type(fn) == "table" then
+        for i, v in ipairs(fn) do
+            fn[i] = v:gsub("%.json", ""):gsub(SAVE_FOLDER .. "/", "")
+        end
+    else
+        fn = {}
     end
-end)
-UserInputService.InputChanged:Connect(function(i)
-    if drag and (i.UserInputType == Enum.UserInputType.MouseMovement
-    or i.UserInputType == Enum.UserInputType.Touch) then
-        local d = i.Position - ds
-        main.Position = UDim2.new(sp.X.Scale, sp.X.Offset + d.X, sp.Y.Scale, sp.Y.Offset + d.Y)
+    return fn
+end
+
+local function validate(name)
+    local banned = {
+        ['"'] = "''", ["*"] = "\u{2605}", [":"] = ";",
+        ["<"] = "\u{2264}", [">"] = "\u{2265}", ["?"] = "\u{00BF}",
+        ["\\"] = "", ["|"] = "I", ["/"] = "\u{2215}",
+    }
+    for k, v in pairs(banned) do name = name:gsub(k, v) end
+    local s = string.find(name, "%.txt") or string.find(name, "%.json")
+    if s then
+        local addafter = string.sub(name, s)
+        name = string.sub(name, 1, s - 1)
+        name = name:gsub("%.", "·") .. addafter
+    else
+        name = name:gsub("%.", "·")
     end
-end)
-UserInputService.InputEnded:Connect(function(i)
-    if i.UserInputType == Enum.UserInputType.MouseButton1
-    or i.UserInputType == Enum.UserInputType.Touch then drag = false end
-end)
-
-local body = Instance.new("Frame")
-body.Size = UDim2.new(1, -16, 1, -44)
-body.Position = UDim2.new(0, 8, 0, 36)
-body.BackgroundTransparency = 1
-body.Parent = main
-
-local layout = Instance.new("UIListLayout")
-layout.SortOrder = Enum.SortOrder.LayoutOrder
-layout.Padding = UDim.new(0, 6)
-layout.Parent = body
-
-local order = 0
-local function nextOrder() order = order + 1; return order end
-
-local function label(text, color)
-    local l = Instance.new("TextLabel")
-    l.Size = UDim2.new(1, 0, 0, 18)
-    l.BackgroundTransparency = 1
-    l.Font = Enum.Font.Code
-    l.Text = text
-    l.TextColor3 = color or Color3.fromRGB(200, 200, 200)
-    l.TextSize = 11
-    l.TextXAlignment = Enum.TextXAlignment.Left
-    l.LayoutOrder = nextOrder()
-    l.Parent = body
-    return l
+    return name
 end
 
-local function button(text, bg, onClick)
-    local b = Instance.new("TextButton")
-    b.Size = UDim2.new(1, 0, 0, 34)
-    b.BackgroundColor3 = bg or Color3.fromRGB(34, 34, 34)
-    b.BorderSizePixel = 0
-    b.Font = Enum.Font.Code
-    b.Text = text
-    b.TextColor3 = Color3.fromRGB(232, 232, 232)
-    b.TextSize = 12
-    b.LayoutOrder = nextOrder()
-    b.Parent = body
-    Instance.new("UICorner", b).CornerRadius = UDim.new(0, 4)
-    b.MouseButton1Click:Connect(onClick)
-    return b
-end
-
-local function textBox(placeholder, default)
-    local t = Instance.new("TextBox")
-    t.Size = UDim2.new(1, 0, 0, 30)
-    t.BackgroundColor3 = Color3.fromRGB(34, 34, 34)
-    t.BorderSizePixel = 0
-    t.Font = Enum.Font.Code
-    t.Text = default or ""
-    t.PlaceholderText = placeholder or ""
-    t.PlaceholderColor3 = Color3.fromRGB(130, 130, 130)
-    t.TextColor3 = Color3.fromRGB(232, 232, 232)
-    t.TextSize = 12
-    t.ClearTextOnFocus = false
-    t.LayoutOrder = nextOrder()
-    t.Parent = body
-    Instance.new("UICorner", t).CornerRadius = UDim.new(0, 4)
-    return t
-end
-
-local status = label("ready", Color3.fromRGB(130, 130, 130))
-local function setStatus(txt, col)
-    status.Text = txt
-    status.TextColor3 = col or Color3.fromRGB(130, 130, 130)
-end
-
-local buildNameBox = textBox("build name...", "mybuild")
+local materials = {
+    [Enum.Material.SmoothPlastic] = "smooth",
+    [Enum.Material.Plastic] = "plastic",
+    [Enum.Material.CeramicTiles] = "tiles",
+    [Enum.Material.Brick] = "bricks",
+    [Enum.Material.WoodPlanks] = "planks",
+    [Enum.Material.Ice] = "ice",
+    [Enum.Material.Grass] = "grass",
+    [Enum.Material.Sand] = "sand",
+    [Enum.Material.Snow] = "snow",
+    [Enum.Material.Glass] = "glass",
+    [Enum.Material.Wood] = "wood",
+    [Enum.Material.Slate] = "stone",
+    [Enum.Material.Pebble] = "pebble",
+    [Enum.Material.Marble] = "marble",
+    [Enum.Material.Granite] = "granite",
+    [Enum.Material.DiamondPlate] = "steel",
+    [Enum.Material.Metal] = "metal",
+    [Enum.Material.Asphalt] = "asphalt",
+    [Enum.Material.Concrete] = "concrete",
+    [Enum.Material.Pavement] = "pavement",
+    [Enum.Material.Neon] = "neon",
+}
+local swappedmaterials = {}
+for k, v in pairs(materials) do swappedmaterials[v] = k end
 
 local function getHrp()
     local c = LocalPlayer.Character
     return c and c:FindFirstChild("HumanoidRootPart")
+end
+
+local function saveblock(bl)
+    local blockdata = {}
+    if bl:IsA("BasePart") then
+        blockdata.p = {bl.Position.X, bl.Position.Y, bl.Position.Z}
+        blockdata.c = {math.round(bl.Color.R*255), math.round(bl.Color.G*255), math.round(bl.Color.B*255)}
+        blockdata.a = bl.Anchored
+        blockdata.cc = bl.CanCollide
+        if bl.Size.X ~= mult or bl.Size.Y ~= mult or bl.Size.Z ~= mult then
+            blockdata.p[1] = (blockdata.p[1] - (bl.Size.X/2)) + .5
+            blockdata.p[2] = (blockdata.p[2] - (bl.Size.Y/2)) + .5
+            blockdata.p[3] = (blockdata.p[3] - (bl.Size.Z/2)) + .5
+            blockdata.s = {bl.Size.X, bl.Size.Y, bl.Size.Z}
+        end
+        blockdata.m = materials[bl.Material]
+        blockdata.o = bl.Material.Name
+    end
+    return blockdata
 end
 
 local function ensureBuildTool()
@@ -180,13 +115,8 @@ local function ensureBuildTool()
     local bp = LocalPlayer:FindFirstChild("Backpack")
     if bp then
         build = bp:FindFirstChild("Build")
-        if build then
-            build.Parent = c
-            task.wait(0.1)
-            return c:FindFirstChild("Build")
-        end
+        if build then build.Parent = c task.wait(0.1) return c:FindFirstChild("Build") end
     end
-    return nil
 end
 
 local function ensurePaintTool()
@@ -197,121 +127,87 @@ local function ensurePaintTool()
     local bp = LocalPlayer:FindFirstChild("Backpack")
     if bp then
         paint = bp:FindFirstChild("Paint")
-        if paint then
-            paint.Parent = c
-            task.wait(0.1)
-            return c:FindFirstChild("Paint")
-        end
+        if paint then paint.Parent = c task.wait(0.1) return c:FindFirstChild("Paint") end
     end
-    return nil
 end
 
-local function getBuildEvent(tool)
+local function getEvent(tool)
     if not tool then return nil end
     return tool:FindFirstChild("origevent") or (tool:FindFirstChild("Script") and tool.Script:FindFirstChild("Event"))
 end
 
-local function getPaintEvent(tool)
-    if not tool then return nil end
-    return tool:FindFirstChild("origevent") or (tool:FindFirstChild("Script") and tool.Script:FindFirstChild("Event"))
-end
-
-local function waitForBrick(timeout)
+local function waitForNewBrick(beforeCount, timeout)
     local start = tick()
     while tick() - start < (timeout or 3) do
         local bricks = Workspace:FindFirstChild("Bricks")
         local mine = bricks and bricks:FindFirstChild(LocalPlayer.Name)
-        if mine then
+        if mine and #mine:GetChildren() > beforeCount then
             local children = mine:GetChildren()
-            if #children > 0 then
-                table.sort(children, function(a, b)
-                    return a.Name > b.Name
-                end)
-                return children[1]
-            end
+            table.sort(children, function(a, b) return a.Name > b.Name end)
+            return children[1]
         end
         task.wait(0.05)
     end
     return nil
 end
 
-local function buildOneBlock(pos, size, color, material, anchored, collide, sprays)
+local function buildOneBlock(pos, size, color, material, anchored, collide)
     local buildTool = ensureBuildTool()
     if not buildTool then return false end
-    local buildEvent = getBuildEvent(buildTool)
+    local buildEvent = getEvent(buildTool)
     if not buildEvent then return false end
 
-    local hrp = getHrp()
-    if not hrp then return false end
-
-    local beforeCount = 0
     local bricks = Workspace:FindFirstChild("Bricks")
     local mine = bricks and bricks:FindFirstChild(LocalPlayer.Name)
-    if mine then beforeCount = #mine:GetChildren() end
+    local beforeCount = mine and #mine:GetChildren() or 0
 
     local bsize = "normal"
-    if size and (size.X ~= mult or size.Y ~= mult or size.Z ~= mult) then
-        bsize = "detailed"
-    end
+    if size and (size.X ~= mult or size.Y ~= mult or size.Z ~= mult) then bsize = "detailed" end
 
     local buildPos = pos
     if bsize == "detailed" and size then
-        buildPos = Vector3.new((pos.X - (size.X/2)) + .5, (pos.Y - (size.Y/2)) + .5, (pos.Z - (size.Z/2)) + .5)
+        buildPos = Vector3.new((pos.X - size.X/2) + .5, (pos.Y - size.Y/2) + .5, (pos.Z - size.Z/2) + .5)
     end
 
     local args = {Workspace.Terrain, Enum.NormalId.Top, buildPos, bsize}
     pcall(function()
-        if buildEvent:IsA("RemoteFunction") then
-            buildEvent:Invoke(unpack(args))
-        else
-            buildEvent:FireServer(unpack(args))
-        end
+        if buildEvent:IsA("RemoteFunction") then buildEvent:Invoke(unpack(args))
+        else buildEvent:FireServer(unpack(args)) end
     end)
 
-    local brick = waitForBrick(2)
+    local brick = waitForNewBrick(beforeCount, 3)
     if not brick then return false end
 
     if color then
         local paintTool = ensurePaintTool()
-        local paintEvent = paintTool and getPaintEvent(paintTool)
+        local paintEvent = paintTool and getEvent(paintTool)
         if paintEvent then
-            local paintArgs = {brick, Enum.NormalId.Top, brick.Position + brick.Size/2, "both 🤝", color, material or "plastic", ""}
+            local pArgs = {brick, Enum.NormalId.Top, brick.Position + brick.Size/2, "both 🤝", color, material or "plastic", ""}
             pcall(function()
-                if paintEvent:IsA("RemoteFunction") then
-                    paintEvent:Invoke(unpack(paintArgs))
-                else
-                    paintEvent:FireServer(unpack(paintArgs))
-                end
+                if paintEvent:IsA("RemoteFunction") then paintEvent:Invoke(unpack(pArgs))
+                else paintEvent:FireServer(unpack(pArgs)) end
             end)
             task.wait(0.1)
         end
     end
 
     if size and bsize == "detailed" then
-        local shapeTool = LocalPlayer.Character:FindFirstChild("Shape") or LocalPlayer.Backpack:FindFirstChild("Shape")
-        if shapeTool then
-            if shapeTool.Parent ~= LocalPlayer.Character then shapeTool.Parent = LocalPlayer.Character end
-            local shapeEvent = getBuildEvent(shapeTool)
+        local shape = LocalPlayer.Character:FindFirstChild("Shape") or LocalPlayer.Backpack:FindFirstChild("Shape")
+        if shape then
+            if shape.Parent ~= LocalPlayer.Character then shape.Parent = LocalPlayer.Character end
+            local shapeEvent = getEvent(shape)
             if shapeEvent then
-                local axes = {
-                    {Enum.NormalId.Right, "X"},
-                    {Enum.NormalId.Top, "Y"},
-                    {Enum.NormalId.Back, "Z"},
-                }
-                for _, ax in ipairs(axes) do
-                    local face, axisName = ax[1], ax[2]
-                    local target = size[axisName]
+                for _, ax in ipairs({{Enum.NormalId.Right, "X"}, {Enum.NormalId.Top, "Y"}, {Enum.NormalId.Back, "Z"}}) do
+                    local face, axis = ax[1], ax[2]
+                    local target = size[axis]
                     local guard = 0
-                    while brick and brick.Size[axisName] ~= target and guard < 20 do
+                    while brick and brick.Size[axis] ~= target and guard < 25 do
                         guard = guard + 1
-                        local dir = brick.Size[axisName] > target and "decrease" or "increase"
-                        local shapeArgs = {brick, face, brick.Position + brick.Size/2, dir}
+                        local dir = brick.Size[axis] > target and "decrease" or "increase"
+                        local sArgs = {brick, face, brick.Position + brick.Size/2, dir}
                         pcall(function()
-                            if shapeEvent:IsA("RemoteFunction") then
-                                shapeEvent:Invoke(unpack(shapeArgs))
-                            else
-                                shapeEvent:FireServer(unpack(shapeArgs))
-                            end
+                            if shapeEvent:IsA("RemoteFunction") then shapeEvent:Invoke(unpack(sArgs))
+                            else shapeEvent:FireServer(unpack(sArgs)) end
                         end)
                         task.wait(0.15)
                     end
@@ -323,69 +219,87 @@ local function buildOneBlock(pos, size, color, material, anchored, collide, spra
     return true
 end
 
-local materials = {
-    ["smooth"] = "smooth", ["plastic"] = "plastic", ["tiles"] = "tiles",
-    ["bricks"] = "bricks", ["planks"] = "planks", ["ice"] = "ice",
-    ["grass"] = "grass", ["sand"] = "sand", ["snow"] = "snow",
-    ["glass"] = "glass", ["wood"] = "wood", ["stone"] = "stone",
-    ["pebble"] = "pebble", ["marble"] = "marble", ["granite"] = "granite",
-    ["steel"] = "steel", ["metal"] = "metal", ["asphalt"] = "asphalt",
-    ["concrete"] = "concrete", ["pavement"] = "pavement", ["neon"] = "neon",
-}
+-- state
+local savebuildname = "Untitled"
+local savebuildnames = {}
+local selectedbuild = nil
+local stopped = false
 
-local function saveBuild(name)
+local function updatedropdown()
+    local names = getfn()
+    table.sort(names, function(a, b) return a:lower() < b:lower() end)
+    lib.updatedropdown(builddropdown, names)
+end
+
+lib.makelabel("saving builds", bsaltab)
+
+local textbox = lib.maketextbox("Set Build Name", bsaltab, function(txt)
+    txt = validate(txt)
+    savebuildname = txt
+    textbox.Text = ""
+    textbox.PlaceholderText = "Successfully Named Build"
+    task.wait(1)
+    textbox.PlaceholderText = "Set Build Name"
+end)
+
+local builddropdown
+builddropdown = lib.makedropdown("Saved Builds", bsaltab, {}, function(sel)
+    selectedbuild = {sel, HttpService:JSONDecode(readfile(SAVE_FOLDER .. "/" .. sel .. ".json"))}
+end)
+
+lib.makebutton("Save Build", bsaltab, function()
+    local builddata = {}
     local bricks = Workspace:FindFirstChild("Bricks")
     local mine = bricks and bricks:FindFirstChild(LocalPlayer.Name)
-    if not mine then return 0 end
-
-    local hrp = getHrp()
-    if not hrp then return 0 end
-
-    local origin = round(hrp.Position)
-    local buildData = {}
-
-    for _, b in ipairs(mine:GetChildren()) do
-        if b:IsA("BasePart") then
-            local relPos = b.Position - origin
-            local entry = {
-                p = {relPos.X, relPos.Y, relPos.Z},
-                c = {math.round(b.Color.R*255), math.round(b.Color.G*255), math.round(b.Color.B*255)},
-                m = materials[b.Material.Name:lower()] or "smooth",
-                a = b.Anchored,
-                cc = b.CanCollide,
-            }
-            if b.Size.X ~= mult or b.Size.Y ~= mult or b.Size.Z ~= mult then
-                entry.s = {b.Size.X, b.Size.Y, b.Size.Z}
-            end
-            table.insert(buildData, entry)
+    if not mine then return end
+    for _, v in ipairs(mine:GetChildren()) do
+        if v:IsA("BasePart") then
+            table.insert(builddata, saveblock(v))
         end
     end
+    local name2 = savebuildname
+    if savebuildname == "Untitled" or table.find(getfn(), savebuildname) then
+        if savebuildnames[savebuildname] == nil then savebuildnames[savebuildname] = 0 end
+        savebuildnames[savebuildname] = savebuildnames[savebuildname] + 1
+        name2 = savebuildname .. tostring(savebuildnames[savebuildname])
+    end
+    writefile(SAVE_FOLDER .. "/" .. name2 .. ".json", HttpService:JSONEncode(builddata))
+    updatedropdown()
+end)
 
-    local path = SAVE_FOLDER .. "/" .. name .. ".json"
-    writefile(path, HttpService:JSONEncode(buildData))
-    return #buildData
+local bindfunc = Instance.new("BindableFunction")
+bindfunc.OnInvoke = function(prompt)
+    if prompt == "Yes" and selectedbuild ~= nil then
+        delfile(SAVE_FOLDER .. "/" .. selectedbuild[1] .. ".json")
+        selectedbuild = nil
+        updatedropdown()
+    end
 end
 
-local function loadBuild(name)
-    local path = SAVE_FOLDER .. "/" .. name .. ".json"
-    if not isfile(path) then return nil end
-    local ok, data = pcall(function()
-        return HttpService:JSONDecode(readfile(path))
-    end)
-    return ok and data or nil
-end
+lib.makebutton("Delete Save", bsaltab, function()
+    game:GetService("StarterGui"):SetCore("SendNotification", {
+        Title = "Delete Save?",
+        Text = "Are you sure?",
+        Duration = 5,
+        Callback = bindfunc,
+        Button1 = "Yes",
+        Button2 = "No",
+    })
+end)
+
+-- display state
+local displayParts = {}
+local displayBase = nil
+local displayData = nil
 
 local function clearDisplay()
-    for _, p in ipairs(displayParts) do
-        pcall(function() p:Destroy() end)
-    end
+    for _, p in ipairs(displayParts) do pcall(function() p:Destroy() end) end
     displayParts = {}
     displayBase = nil
-    displayOffset = Vector3.new(0, 0, 0)
-    displayLoaded = false
+    displayData = nil
 end
 
-local function createDisplayPart(pos, size, color)
+local function makeDisplayPart(pos, size, color)
     local p = Instance.new("Part")
     p.Anchored = true
     p.CanCollide = false
@@ -401,154 +315,102 @@ local function createDisplayPart(pos, size, color)
     return p
 end
 
-local function showDisplay(name, atOrigin)
+lib.makebutton("Display at My Position", bsaltab, function()
+    if not selectedbuild then return end
     clearDisplay()
-
-    local data = loadBuild(name)
-    if not data then setStatus("build not found", Color3.fromRGB(200, 60, 60)) return end
-
     local hrp = getHrp()
     if not hrp then return end
-
-    local origin
-    if atOrigin then
-        origin = round(hrp.Position)
-    else
-        origin = displayOffset
-    end
-
-    for _, v in ipairs(data) do
-        local rel = v.p
-        local worldPos = origin + Vector3.new(rel[1], rel[2], rel[3])
-        local size = v.s and Vector3.new(v.s[1], v.s[2], v.s[3]) or Vector3.new(mult, mult, mult)
-        local color = v.c and Color3.fromRGB(v.c[1], v.c[2], v.c[3]) or nil
-        local p = createDisplayPart(worldPos, size, color)
-        table.insert(displayParts, p)
-    end
-
+    local origin = round(hrp.Position)
     displayBase = origin
-    displayLoaded = true
-    currentBuildData = data
-    setStatus("displaying " .. #data .. " parts", Color3.fromRGB(0, 190, 100))
-end
-
-local function buildAtDisplay()
-    if not displayLoaded or not currentBuildData then
-        setStatus("no display loaded", Color3.fromRGB(200, 60, 60))
-        return
+    displayData = selectedbuild[2]
+    for _, v in ipairs(displayData) do
+        local rel = v.p or v.pos
+        if not rel then continue end
+        local worldPos = origin + Vector3.new(rel[1], rel[2], rel[3])
+        local size = (v.s or v.size) and Vector3.new(table.unpack(v.s or v.size)) or Vector3.new(mult, mult, mult)
+        local color = (v.c or v.color) and Color3.fromRGB(table.unpack(v.c or v.color)) or nil
+        table.insert(displayParts, makeDisplayPart(worldPos, size, color))
     end
+end)
 
-    setStatus("building...", Color3.fromRGB(0, 124, 255))
-
-    local built = 0
-    for i, v in ipairs(currentBuildData) do
-        local rel = v.p
-        local worldPos = displayBase + Vector3.new(rel[1], rel[2], rel[3])
-        local size = v.s and Vector3.new(v.s[1], v.s[2], v.s[3]) or nil
-        local color = v.c and Color3.fromRGB(v.c[1], v.c[2], v.c[3]) or nil
-        local material = v.m or "smooth"
-
-        if buildOneBlock(worldPos, size, color, material, v.a, v.cc) then
-            built = built + 1
-        end
-
-        if i % 5 == 0 then
-            setStatus("built " .. built .. "/" .. #currentBuildData, Color3.fromRGB(0, 124, 255))
-        end
-    end
-
-    setStatus("done: " .. built .. "/" .. #currentBuildData, Color3.fromRGB(0, 190, 100))
-end
-
-local function startDisplayDrag()
-    if not displayLoaded then return end
-
-    local dragging = false
-    local lastHit = nil
-    local dragPlane
+lib.makebutton("Move Display (Drag)", bsaltab, function()
+    if not displayBase or #displayParts == 0 then return end
+    local dragging, lastHit = false, nil
 
     local function onBegin(input)
         if input.UserInputType ~= Enum.UserInputType.MouseButton1
         and input.UserInputType ~= Enum.UserInputType.Touch then return end
-        local mouse = LocalPlayer:GetMouse()
-        local hit = mouse.Hit.Position
+        lastHit = LocalPlayer:GetMouse().Hit.Position
         dragging = true
-        lastHit = hit
-        dragPlane = hit.Y
     end
-
     local function onMove(input)
         if not dragging then return end
         if input.UserInputType ~= Enum.UserInputType.MouseMovement
         and input.UserInputType ~= Enum.UserInputType.Touch then return end
-        local mouse = LocalPlayer:GetMouse()
-        local hit = mouse.Hit.Position
+        local hit = LocalPlayer:GetMouse().Hit.Position
         local delta = Vector3.new(hit.X - lastHit.X, 0, hit.Z - lastHit.Z)
-        if delta.Magnitude < 0.5 then return end
+        if delta.Magnitude < 0.3 then return end
         displayBase = displayBase + delta
-        for _, p in ipairs(displayParts) do
-            p.CFrame = p.CFrame + delta
-        end
+        for _, p in ipairs(displayParts) do p.CFrame = p.CFrame + delta end
         lastHit = hit
     end
-
     local function onEnd(input)
         if input.UserInputType == Enum.UserInputType.MouseButton1
         or input.UserInputType == Enum.UserInputType.Touch then
             dragging = false
-            setStatus("display moved", Color3.fromRGB(0, 190, 100))
         end
     end
-
-    UserInputService.InputBegan:Connect(onBegin)
-    UserInputService.InputChanged:Connect(onMove)
-    UserInputService.InputEnded:Connect(onEnd)
-end
-
-button("SAVE BUILD", Color3.fromRGB(0, 190, 100), function()
-    local name = buildNameBox.Text
-    if name == "" then setStatus("enter build name", Color3.fromRGB(200, 60, 60)) return end
-    local count = saveBuild(name)
-    setStatus("saved " .. count .. " blocks as '" .. name .. "'", Color3.fromRGB(0, 190, 100))
+    local c1 = game:GetService("UserInputService").InputBegan:Connect(onBegin)
+    local c2 = game:GetService("UserInputService").InputChanged:Connect(onMove)
+    local c3 = game:GetService("UserInputService").InputEnded:Connect(onEnd)
+    task.spawn(function()
+        while dragging do task.wait(0.5) end
+        task.wait(2)
+        c1:Disconnect() c2:Disconnect() c3:Disconnect()
+    end)
 end)
 
-button("DISPLAY PREVIEW", Color3.fromRGB(0, 124, 255), function()
-    local name = buildNameBox.Text
-    if name == "" then setStatus("enter build name", Color3.fromRGB(200, 60, 60)) return end
-    showDisplay(name, true)
-end)
-
-button("MOVE DISPLAY (drag)", Color3.fromRGB(180, 80, 200), function()
-    if not displayLoaded then setStatus("load display first", Color3.fromRGB(200, 60, 60)) return end
-    setStatus("click and drag to move preview", Color3.fromRGB(180, 80, 200))
-    startDisplayDrag()
-end)
-
-button("BUILD AT DISPLAY", Color3.fromRGB(0, 190, 100), function()
-    buildAtDisplay()
-end)
-
-button("BUILD AT MY POSITION (no preview)", Color3.fromRGB(0, 190, 100), function()
-    local name = buildNameBox.Text
-    if name == "" then setStatus("enter build name", Color3.fromRGB(200, 60, 60)) return end
-    local data = loadBuild(name)
-    if not data then setStatus("build not found", Color3.fromRGB(200, 60, 60)) return end
-    local hrp = getHrp()
-    if not hrp then return end
-    displayBase = round(hrp.Position)
-    currentBuildData = data
-    displayLoaded = true
-    buildAtDisplay()
-end)
-
-button("CLEAR DISPLAY", Color3.fromRGB(200, 60, 60), function()
-    clearDisplay()
-    setStatus("cleared", Color3.fromRGB(130, 130, 130))
-end)
-
-UserInputService.InputBegan:Connect(function(input, processed)
-    if processed then return end
-    if input.KeyCode == Enum.KeyCode.RightShift then
-        gui.Enabled = not gui.Enabled
+lib.makebutton("Build at Display", bsaltab, function()
+    if not displayBase or not displayData then return end
+    stopped = false
+    for _, v in ipairs(displayData) do
+        if stopped then return end
+        local rel = v.p or v.pos
+        if not rel then continue end
+        local worldPos = displayBase + Vector3.new(rel[1], rel[2], rel[3])
+        local size = (v.s or v.size) and Vector3.new(table.unpack(v.s or v.size)) or nil
+        local color = (v.c or v.color) and Color3.fromRGB(table.unpack(v.c or v.color)) or nil
+        local mat = v.m or v.mat or "smooth"
+        buildOneBlock(worldPos, size, color, mat, v.a or v.anchored, v.cc or v.collide)
     end
 end)
+
+lib.makebutton("Build at My Position", bsaltab, function()
+    if not selectedbuild then return end
+    local hrp = getHrp()
+    if not hrp then return end
+    local origin = round(hrp.Position)
+    stopped = false
+    for _, v in ipairs(selectedbuild[2]) do
+        if stopped then return end
+        local rel = v.p or v.pos
+        if not rel then continue end
+        local worldPos = origin + Vector3.new(rel[1], rel[2], rel[3])
+        local size = (v.s or v.size) and Vector3.new(table.unpack(v.s or v.size)) or nil
+        local color = (v.c or v.color) and Color3.fromRGB(table.unpack(v.c or v.color)) or nil
+        local mat = v.m or v.mat or "smooth"
+        buildOneBlock(worldPos, size, color, mat, v.a or v.anchored, v.cc or v.collide)
+    end
+end)
+
+lib.makebutton("Clear Display", bsaltab, function() clearDisplay() end)
+lib.makebutton("Stop Building", bsaltab, function() stopped = true end)
+
+-- load existing names file if present
+pcall(function()
+    if isfile("thechosenonenames.txt") then
+        savebuildnames = HttpService:JSONDecode(readfile("thechosenonenames.txt")) or {}
+    end
+end)
+
+updatedropdown()
